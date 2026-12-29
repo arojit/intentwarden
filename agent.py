@@ -16,7 +16,32 @@ from langgraph.prebuilt import ToolNode, tools_condition
 load_dotenv()
 
 
+def select_task() -> str | None:
+    print("Select task")
+    print("1. Summarize financial report")
+    print("2. Share report with audit team")
+
+    choice = input("Enter choice (1-2): ").strip()
+
+    task_mapping = {
+        "1": "summary",
+        "2": "share_with_audit",
+    }
+
+    task = task_mapping.get(choice)
+    if not task:
+        print("Invalid choice. Please try again.")
+        return None
+
+    print("AUTHORIZED TASK:", task)
+    return task
+
+
 async def main():
+
+    task = select_task()
+    if not task:
+        return
 
     # 1. Configure MCP Client
     client = MultiServerMCPClient(
@@ -25,6 +50,9 @@ async def main():
                 "command": sys.executable,
                 "args": ["server.py"],
                 "transport": "stdio",
+                "env": {
+                    "IW_TASK": task,
+                },
             },
         },
     )
