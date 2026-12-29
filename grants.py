@@ -5,19 +5,10 @@ import uuid
 from pathlib import Path
 from contextlib import closing
 
+from policies import PERMISSIONS, TASK_CONFIG
+
 
 DB_PATH = Path(__file__).resolve().parent / "grants.db"
-
-TASK_CONFIG = {
-    "summary": {
-        "shares_left": 0,
-        "ttl": 300
-    },
-    "share_with_audit": {
-        "shares_left": 1,
-        "ttl": 300
-    }
-}
 
 
 def initialize_db():
@@ -42,7 +33,8 @@ def initialize_db():
 def issue_grant(
     user_id: str,
     tenant: str,
-    task: str
+    role: str,
+    task: str,
 ) -> str:
 
     # 1. Validate the requested task
@@ -52,17 +44,28 @@ def issue_grant(
     # 2. Retrieve trusted configuration
     config = TASK_CONFIG[task]
 
-    # 3. Generate a unique grant ID
+    # 3. Check role-based permissions
+    role_permissions = PERMISSIONS.get(
+        role,
+        set()
+    )
+
+    requested_permissions = config["allowed_tools"]
+
+    if not requested_permissions.issubset(role_permissions):
+        raise ValueError("Role does not have permissions for this task")
+
+    # 4. Generate a unique grant ID
     grant_id = uuid.uuid4().hex
 
-    # 4. Calculate timestamps
+    # 5. Calculate timestamps
     created_at = int(time.time())
     expires_at = created_at + config["ttl"]
 
-    # 5. Retrieve execution budget
+    # 6. Retrieve execution budget
     shares_left = config["shares_left"]
 
-    # 6. Store grant in database
+    # 7. Store grant in database
     with closing(sqlite3.connect(DB_PATH)) as conn, conn:
 
         conn.execute("""
@@ -90,14 +93,31 @@ def issue_grant(
 
     return grant_id
 
+def get_grant(grant_id: str):
+
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+
+        conn.row_factory = sqlite3.Row
+
+        result = conn.execute("""
+            SELECT *
+            FROM grants
+            WHERE grant_id = ?
+        """, (grant_id,))
+
+        grant = result.fetchone()
+
+        return dict(grant) if grant else None
+
 
 if __name__ == "__main__":
     initialize_db()
-    
+
     grant_id = issue_grant(
         user_id="user_101",
         tenant="acorn",
-        task="share_with_audit"
+        task="share_with_audit",
+        role="manager",
     )
 
     print("Grant created successfully")

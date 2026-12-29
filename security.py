@@ -1,6 +1,11 @@
 import os
+import time
+import sqlite3
 
 from dataclasses import dataclass
+
+from grants import get_grant
+from policies import PERMISSIONS, TASK_CONFIG
 
 
 @dataclass(frozen=True)
@@ -59,3 +64,65 @@ def authorize(
 
     # Step 5: Final authorization decision
     return action in effective_permissions
+
+
+def validate_grant(
+    user: UserContext,
+    grant_id: str,
+    action: str,
+    requested_tenant: str
+) -> tuple[bool, str]:
+
+    # 1. Validate grant existence
+    try:
+        grant = get_grant(grant_id)
+    except sqlite3.Error:
+        return False, "GRANT_STORE_UNAVAILABLE"
+
+    if not grant:
+        return False, "GRANT_NOT_FOUND"
+
+    # 2. Validate grant ownership
+    if grant["user_id"] != user.user_id:
+        return False, "USER_MISMATCH"
+
+    # 3. Validate tenant ownership
+    if grant["tenant"] != user.tenant:
+        return False, "GRANT_TENANT_MISMATCH"
+
+    # 4. Validate requested resource
+    if requested_tenant.strip().lower() != user.tenant:
+        return False, "TENANT_MISMATCH"
+
+    # 5. Validate revocation
+    if grant["revoked"]:
+        return False, "GRANT_REVOKED"
+
+    # 6. Validate expiration
+    if int(time.time()) >= grant["expires_at"]:
+        return False, "GRANT_EXPIRED"
+
+    # 7. Validate current role
+    role_permissions = PERMISSIONS.get(
+        user.role,
+        set()
+    )
+
+    if action not in role_permissions:
+        return False, "ROLE_DENIED"
+
+    # 8. Validate task scope
+    task_config = TASK_CONFIG.get(grant["task"])
+
+    if not task_config:
+        return False, "INVALID_TASK"
+
+    if action not in task_config["allowed_tools"]:
+        return False, "TASK_DENIED"
+
+    # 9. Validate execution budget
+    if action == "share_report":
+        if grant["shares_left"] <= 0:
+            return False, "BUDGET_EXHAUSTED"
+
+    return True, "AUTHORIZED"
