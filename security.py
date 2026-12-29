@@ -11,20 +11,32 @@ class UserContext:
 CURRENT_USER = UserContext(
     user_id="user_101",
     tenant="acorn",
-    role="analyst"
+    role="manager"
 )
 
+PERMISSIONS = {
+    "analyst": {
+        "read_report"
+    },
+    "manager": {
+        "read_report",
+        "share_report"
+    },
+}
 
-def authorize_report_access(
+
+def authorize(
     user: UserContext,
-    requested_tenant: str,
+    action: str,
+    tenant: str
 ) -> bool:
-    """
-    Basic tenant-based authorization.
-    In a real app, this would check a permissions table.
-    """
 
-    if user.tenant == requested_tenant.strip().lower():
-        return True
+    # Step 1: Tenant isolation
+    if not user.tenant or tenant.strip().lower() != user.tenant:
+        return False
 
-    return False
+    # Step 2: Retrieve role permissions
+    permissions = PERMISSIONS.get(user.role, set())
+
+    # Step 3: Validate requested action
+    return action in permissions
