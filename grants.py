@@ -109,6 +109,21 @@ def get_grant(grant_id: str):
 
         return dict(grant) if grant else None
 
+def revoke_grant(grant_id: str) -> bool:
+
+    with closing(
+        sqlite3.connect(DB_PATH, timeout=5)
+    ) as conn, conn:
+
+        cursor = conn.execute("""
+            UPDATE grants
+            SET revoked = 1
+            WHERE grant_id = ?
+              AND revoked = 0
+        """, (grant_id,))
+
+        return cursor.rowcount == 1
+
 
 if __name__ == "__main__":
     initialize_db()

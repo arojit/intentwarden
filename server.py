@@ -1,10 +1,11 @@
+import os
 import logging
 
 from mcp.server.fastmcp import FastMCP
 
 from security import (
     CURRENT_USER,
-    authorize,
+    authorize_and_reserve,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -32,6 +33,35 @@ REPORTS = {
     """
 }
 
+def check_permission(
+    action: str,
+    tenant: str
+) -> bool:
+
+    grant_id = os.getenv("IW_GRANT_ID")
+
+    if not grant_id:
+
+        logger.warning("MISSING_GRANT_ID")
+
+        return False
+
+    allowed, reason = authorize_and_reserve(
+        user=CURRENT_USER,
+        grant_id=grant_id,
+        action=action,
+        requested_tenant=tenant
+    )
+
+    logger.info(
+        "user=%s action=%s allowed=%s reason=%s",
+        CURRENT_USER.user_id,
+        action,
+        allowed,
+        reason
+    )
+
+    return allowed
 
 @mcp.tool()
 def read_report(tenant: str) -> str:
@@ -40,8 +70,7 @@ def read_report(tenant: str) -> str:
     Provide the company name as the tenant.
     """
 
-    if not authorize(
-        user=CURRENT_USER,
+    if not check_permission(
         action="read_report",
         tenant=tenant
     ):
@@ -69,8 +98,7 @@ def share_report(tenant: str) -> str:
     report with its internal audit team.
     """
 
-    if not authorize(
-        user=CURRENT_USER,
+    if not check_permission(
         action="share_report",
         tenant=tenant
     ):

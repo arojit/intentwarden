@@ -39,8 +39,10 @@ def select_task() -> str | None:
 
 async def main():
 
-    task = select_task()
-    if not task:
+    grant_id = input("Enter Grant ID: ").strip()
+
+    if not grant_id:
+        print("Grant ID is required")
         return
 
     # 1. Configure MCP Client
@@ -51,7 +53,7 @@ async def main():
                 "args": ["server.py"],
                 "transport": "stdio",
                 "env": {
-                    "IW_TASK": task,
+                    "IW_GRANT_ID": grant_id,
                 },
             },
         },
