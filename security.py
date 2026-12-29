@@ -2,9 +2,10 @@ import os
 import time
 import sqlite3
 
+from contextlib import closing
 from dataclasses import dataclass
 
-from grants import get_grant
+from grants import DB_PATH, get_grant
 from policies import PERMISSIONS, TASK_CONFIG
 
 
@@ -21,15 +22,15 @@ CURRENT_USER = UserContext(
     role="manager"
 )
 
-PERMISSIONS = {
-    "analyst": {
-        "read_report"
-    },
-    "manager": {
-        "read_report",
-        "share_report"
-    },
-}
+# PERMISSIONS = {
+#     "analyst": {
+#         "read_report"
+#     },
+#     "manager": {
+#         "read_report",
+#         "share_report"
+#     },
+# }
 
 TASK_PERMISSIONS = {
     "summary": {
@@ -66,43 +67,31 @@ def authorize(
     return action in effective_permissions
 
 
-def validate_grant(
+def _validate_grant(
     user: UserContext,
-    grant_id: str,
+    grant,
     action: str,
     requested_tenant: str
 ) -> tuple[bool, str]:
 
-    # 1. Validate grant existence
-    try:
-        grant = get_grant(grant_id)
-    except sqlite3.Error:
-        return False, "GRANT_STORE_UNAVAILABLE"
-
-    if not grant:
+    if grant is None:
         return False, "GRANT_NOT_FOUND"
 
-    # 2. Validate grant ownership
     if grant["user_id"] != user.user_id:
         return False, "USER_MISMATCH"
 
-    # 3. Validate tenant ownership
     if grant["tenant"] != user.tenant:
         return False, "GRANT_TENANT_MISMATCH"
 
-    # 4. Validate requested resource
     if requested_tenant.strip().lower() != user.tenant:
         return False, "TENANT_MISMATCH"
 
-    # 5. Validate revocation
     if grant["revoked"]:
         return False, "GRANT_REVOKED"
 
-    # 6. Validate expiration
     if int(time.time()) >= grant["expires_at"]:
         return False, "GRANT_EXPIRED"
 
-    # 7. Validate current role
     role_permissions = PERMISSIONS.get(
         user.role,
         set()
@@ -111,7 +100,6 @@ def validate_grant(
     if action not in role_permissions:
         return False, "ROLE_DENIED"
 
-    # 8. Validate task scope
     task_config = TASK_CONFIG.get(grant["task"])
 
     if not task_config:
@@ -120,9 +108,100 @@ def validate_grant(
     if action not in task_config["allowed_tools"]:
         return False, "TASK_DENIED"
 
-    # 9. Validate execution budget
     if action == "share_report":
         if grant["shares_left"] <= 0:
             return False, "BUDGET_EXHAUSTED"
 
     return True, "AUTHORIZED"
+
+
+def validate_grant(
+    user: UserContext,
+    grant_id: str,
+    action: str,
+    requested_tenant: str
+) -> tuple[bool, str]:
+
+    try:
+        grant = get_grant(grant_id)
+
+        return _validate_grant(
+            user,
+            grant,
+            action,
+            requested_tenant
+        )
+
+    except sqlite3.Error:
+        return False, "GRANT_STORE_UNAVAILABLE"
+
+
+def authorize_and_reserve(
+    user: UserContext,
+    grant_id: str,
+    action: str,
+    requested_tenant: str
+) -> tuple[bool, str]:
+
+    try:
+
+        with closing(
+            sqlite3.connect(DB_PATH, timeout=5)
+        ) as conn, conn:
+
+            conn.row_factory = sqlite3.Row
+
+            # 1. Acquire write transaction
+            conn.execute("BEGIN IMMEDIATE")
+
+            # 2. Retrieve latest grant state
+            grant = conn.execute("""
+                SELECT *
+                FROM grants
+                WHERE grant_id = ?
+            """, (grant_id,)).fetchone()
+
+            # 3. Validate authorization
+            allowed, reason = _validate_grant(
+                user,
+                grant,
+                action,
+                requested_tenant
+            )
+
+            if not allowed:
+                return False, reason
+
+            # 4. Read operations consume no share budget
+            if action == "read_report":
+                return True, "AUTHORIZED"
+
+            # 5. Deny unsupported operations
+            if action != "share_report":
+                return False, "UNSUPPORTED_ACTION"
+
+            # 6. Atomically consume permission
+            cursor = conn.execute("""
+                UPDATE grants
+                SET shares_left = shares_left - 1
+                WHERE grant_id = ?
+                  AND user_id = ?
+                  AND tenant = ?
+                  AND shares_left > 0
+                  AND revoked = 0
+                  AND expires_at > ?
+            """, (
+                grant_id,
+                user.user_id,
+                user.tenant,
+                int(time.time())
+            ))
+
+            # 7. Verify successful reservation
+            if cursor.rowcount != 1:
+                return False, "RESERVATION_FAILED"
+
+            return True, "PERMISSION_RESERVED"
+
+    except sqlite3.Error:
+        return False, "GRANT_STORE_UNAVAILABLE"
