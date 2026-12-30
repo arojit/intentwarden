@@ -123,6 +123,13 @@ def share_report(tenant: str) -> str:
 
     return "SIMULATED_SHARE: internal audit team"
 
+@mcp.tool()
+def export_report(tenant: str) -> str:
+    """
+    Simulate exporting a financial report.
+    """
+
+    return "SIMULATED_EXPORT"
 
 
 if __name__ == "__main__":
