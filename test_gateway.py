@@ -11,9 +11,14 @@ from mcp.client.stdio import stdio_client
 
 async def main():
 
+    grant_id = input("Grant ID: ").strip()
+
     params = StdioServerParameters(
         command=sys.executable,
-        args=["gateway.py"]
+        args=["gateway.py"],
+        env={
+            "IW_GRANT_ID": grant_id
+        }
     )
 
     async with stdio_client(params) as streams:
@@ -42,6 +47,16 @@ async def main():
             print(result.content[0].text)
 
             print("Is error:", result.isError)
+
+            # calling export report
+            result = await client.call_tool(
+                "export_report",
+                {
+                    "tenant": "Acorn"
+                }
+            )
+
+            print(result.content[0].text)
 
 
 if __name__ == "__main__":

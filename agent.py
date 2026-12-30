@@ -48,9 +48,9 @@ async def main():
     # 1. Configure MCP Client
     client = MultiServerMCPClient(
         {
-            "financial_server": {
+            "intentwarden": {
                 "command": sys.executable,
-                "args": ["server.py"],
+                "args": ["gateway.py"],
                 "transport": "stdio",
                 "env": {
                     "IW_GRANT_ID": grant_id,
@@ -92,7 +92,7 @@ async def main():
 
     # 7. Register Nodes
     graph.add_node("agent", agent_node)
-    graph.add_node("tools", ToolNode(tools))
+    graph.add_node("tools", ToolNode(tools, handle_tool_errors=True))
 
     # 8. Define Edges
     graph.add_edge(START, "agent")
