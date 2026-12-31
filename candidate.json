@@ -1,0 +1,116 @@
+{
+  "audit__read_report": {
+    "payload": {
+      "definition": {
+        "description": "\nRead the internal security audit\nand compliance report of a company.\n",
+        "inputSchema": {
+          "properties": {
+            "tenant": {
+              "title": "Tenant",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tenant"
+          ],
+          "title": "read_reportArguments",
+          "type": "object"
+        },
+        "name": "read_report",
+        "outputSchema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "read_reportOutput",
+          "type": "object"
+        }
+      },
+      "public_name": "audit__read_report",
+      "server": "audit_server.py",
+      "version": 1
+    },
+    "sha256": "f642bed00f235cada435165d9dcff8c92aceb5bea0de9b9a8b453a3928bf6373"
+  },
+  "finance__read_report": {
+    "payload": {
+      "definition": {
+        "description": "\nRead the quarterly financial report of a company.\nProvide the company name as the tenant.\n",
+        "inputSchema": {
+          "properties": {
+            "tenant": {
+              "title": "Tenant",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tenant"
+          ],
+          "title": "read_reportArguments",
+          "type": "object"
+        },
+        "name": "read_report",
+        "outputSchema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "read_reportOutput",
+          "type": "object"
+        }
+      },
+      "public_name": "finance__read_report",
+      "server": "server.py",
+      "version": 1
+    },
+    "sha256": "aea2ad5313396648de3ff232ebed41eef03cfddd7c0a1874f1a90a87f132ca09"
+  },
+  "finance__share_report": {
+    "payload": {
+      "definition": {
+        "description": "\nSimulate sharing a company's Q1 financial\nreport with its internal audit team.\n",
+        "inputSchema": {
+          "properties": {
+            "tenant": {
+              "title": "Tenant",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tenant"
+          ],
+          "title": "share_reportArguments",
+          "type": "object"
+        },
+        "name": "share_report",
+        "outputSchema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "share_reportOutput",
+          "type": "object"
+        }
+      },
+      "public_name": "finance__share_report",
+      "server": "server.py",
+      "version": 1
+    },
+    "sha256": "8a0a4f25476b0aaf062a0f4c89384f56bb04b6cc5a30bb3770c6d7e30ba4a522"
+  }
+}

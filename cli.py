@@ -1,5 +1,8 @@
 import argparse
 import json
+import asyncio
+import manifest
+
 
 from grants import (
     initialize_db,
@@ -41,6 +44,16 @@ def main():
     inspect = commands.add_parser("inspect")
     inspect.add_argument("grant_id")
 
+    # Capture command
+    commands.add_parser("capture")
+
+    # Review command
+    commands.add_parser("review")
+
+    # Approve command
+    approve = commands.add_parser("approve")
+    approve.add_argument("review_id")
+
     args = parser.parse_args()
 
     if args.command == "issue":
@@ -76,6 +89,15 @@ def main():
             print(json.dumps(grant, indent=4))
         else:
             print("Grant not found")
+    
+    elif args.command == "capture":
+        asyncio.run(manifest.capture())
+
+    elif args.command == "review":
+        manifest.review()
+
+    elif args.command == "approve":
+        manifest.review(args.review_id)
 
 
 if __name__ == "__main__":
