@@ -89,6 +89,59 @@ async def catalog_for(session):
         return {}
 
 
+async def verify_server(
+    script,
+    session,
+    integrity_guard
+):
+
+    catalog = await catalog_for(session)
+
+    registered = [
+        (name, route)
+        for name, route in ROUTES.items()
+        if route.script == script
+    ]
+
+    if registered and not catalog:
+
+        raise RuntimeError(
+            f"Unable to verify catalog: {script}"
+        )
+
+    for name, route in registered:
+
+        if route.tool not in catalog:
+
+            logging.warning(
+                "REGISTERED_TOOL_MISSING tool=%s",
+                name
+            )
+
+            continue
+
+        verified = await asyncio.to_thread(
+            integrity_guard.verified_tool,
+            name,
+            catalog
+        )
+
+        if verified is None:
+
+            logging.warning(
+                "TOOL_UNAVAILABLE_OR_QUARANTINED "
+                "tool=%s",
+                name
+            )
+
+            continue
+
+        logging.info(
+            "TOOL_INTEGRITY_VERIFIED tool=%s",
+            name
+        )
+
+
 async def main():
 
     grant_id = os.getenv("IW_GRANT_ID")
@@ -99,6 +152,14 @@ async def main():
     # Load and validate trusted baseline
     integrity_guard = IntegrityGuard()
 
+    # Verify integrity of each server's tools
+    async def on_connect(script, session):
+        await verify_server(
+            script,
+            session,
+            integrity_guard
+        )
+
     # Validate routing configuration
     for name, route in ROUTES.items():
         if name != route.action:
@@ -106,7 +167,9 @@ async def main():
                 f"Invalid policy mapping for {name}"
             )
     
-    async with open_sessions() as sessions:
+    async with open_sessions(
+        on_connect=on_connect
+    ) as sessions:
         logging.info(
             "Connected to %d upstream servers",
             len(sessions)
@@ -141,11 +204,7 @@ async def main():
                 if name not in permitted:
                     continue
 
-                # 2. Skip quarantined tools
-                if name in integrity_guard.quarantined:
-                    continue
-
-                # 3. Retrieve upstream catalog
+                # 2. Retrieve upstream catalog
                 if route.script not in catalogs:
 
                     session = sessions.get(
@@ -156,16 +215,27 @@ async def main():
                         await catalog_for(session)
                     )
 
-                # 4. Verify live tool integrity
-                verified = integrity_guard.verified_tool(
-                    name,
-                    catalogs[route.script]
-                )
+                # 3. Verify live tool integrity
+                try:
+                    verified = await asyncio.to_thread(
+                        integrity_guard.verified_tool,
+                        name,
+                        catalogs[route.script]
+                    )
+
+                except Exception:
+
+                    logging.error(
+                        "Integrity verification unavailable: %s",
+                        name
+                    )
+
+                    continue
 
                 if verified is None:
                     continue
 
-                # 5. Expose approved definition
+                # 4. Expose approved definition
                 visible.append(verified)
 
             logging.info(
@@ -184,7 +254,13 @@ async def main():
             if route is None:
                 return reject("TOOL_NOT_ALLOWED")
             
-            if name in integrity_guard.quarantined:
+            # 1.1 Check integrity guard
+            is_blocked = await asyncio.to_thread(
+                integrity_guard.is_quarantined,
+                name
+            )
+
+            if is_blocked:
                 return reject("TOOL_QUARANTINED")
 
             # 2. Validate arguments
@@ -256,10 +332,15 @@ async def main():
                 if route.tool not in catalog:
                     return reject("TOOL_UNAVAILABLE")
 
-                verified = integrity_guard.verified_tool(
-                    name,
-                    catalog
-                )
+                try:
+                    verified = await asyncio.to_thread(
+                        integrity_guard.verified_tool,
+                        name,
+                        catalog
+                    )
+
+                except Exception:
+                    return reject("INTEGRITY_UNAVAILABLE")
 
                 if verified is None:
                     logging.warning(

@@ -45,7 +45,8 @@ async def serve_session(
     script,
     sessions,
     ready,
-    stop
+    stop,
+    on_connect=None,
 ):
     params = StdioServerParameters(
         command=sys.executable,
@@ -82,6 +83,12 @@ async def serve_session(
                     ):
 
                         await session.initialize()
+                        
+                        if on_connect is not None:
+                            await on_connect(
+                                script,
+                                session
+                            )
 
                     if stop.is_set():
                         return
@@ -172,7 +179,7 @@ async def serve_session(
         await stopping(stop, delay)
 
 @asynccontextmanager
-async def open_sessions():
+async def open_sessions(on_connect=None):
 
     sessions = {}
 
@@ -193,13 +200,13 @@ async def open_sessions():
 
     # Start independent connection tasks
     tasks = [
-
         asyncio.create_task(
             serve_session(
                 script,
                 sessions,
                 ready[script],
-                stop
+                stop,
+                on_connect
             )
         )
 

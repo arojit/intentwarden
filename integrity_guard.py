@@ -1,4 +1,7 @@
 import logging
+import sqlite3
+
+import quarantine
 
 from mcp.types import Tool
 
@@ -19,13 +22,28 @@ class IntegrityGuard:
 
         self.approved = load(APPROVED)
 
-        self.quarantined = {}
+        quarantine.initialize()
 
         logger.info(
             "Loaded %d approved tool definitions",
             len(self.approved)
         )
 
+
+    def is_quarantined(self, name: str) -> bool:
+
+        try:
+            return quarantine.blocked(name)
+
+        except sqlite3.Error:
+            logger.error(
+                "QUARANTINE_STORE_UNAVAILABLE tool=%s",
+                name
+            )
+
+            return True
+
+    
     def quarantine(
         self,
         name: str,
@@ -34,21 +52,32 @@ class IntegrityGuard:
         observed=None
     ):
 
-        self.quarantined[name] = {
-            "reason": reason,
-            "expected": expected,
-            "observed": observed
-        }
+        try:
+            created = quarantine.record(
+                name,
+                reason,
+                expected,
+                observed
+            )
 
-        logger.warning(
-            "TOOL_QUARANTINED "
-            "tool=%s reason=%s "
-            "expected=%s observed=%s",
-            name,
-            reason,
-            expected,
-            observed
-        )
+            if created:
+                logger.warning(
+                    "TOOL_QUARANTINED "
+                    "tool=%s reason=%s "
+                    "expected=%s observed=%s",
+                    name,
+                    reason,
+                    expected,
+                    observed
+                )
+
+        except sqlite3.Error:
+            logger.critical(
+                "QUARANTINE_WRITE_FAILED tool=%s",
+                name
+            )
+
+            raise
 
     
     def verified_tool(
@@ -58,7 +87,7 @@ class IntegrityGuard:
     ) -> Tool | None:
 
         # 1. Reject previously quarantined tools
-        if name in self.quarantined:
+        if self.is_quarantined(name):
             return None
 
         # 2. Resolve trusted route
