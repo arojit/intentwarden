@@ -22,6 +22,7 @@ from security import (
 )
 from circuit_breaker import CircuitBreaker
 from policies import FINANCE_SHARE
+from integrity_guard import IntegrityGuard
 
 
 DISCOVERY_TIMEOUT = 3
@@ -94,6 +95,9 @@ async def main():
 
     if not grant_id:
         raise RuntimeError("Missing grant ID")
+    
+    # Load and validate trusted baseline
+    integrity_guard = IntegrityGuard()
 
     # Validate routing configuration
     for name, route in ROUTES.items():
@@ -120,7 +124,6 @@ async def main():
         @gateway.list_tools()
         async def list_tools() -> list[Tool]:
 
-            # Step 1: Evaluate permitted actions
             permitted = await asyncio.to_thread(
                 visible_tool_names,
                 CURRENT_USER,
@@ -128,45 +131,45 @@ async def main():
                 set(ROUTES)
             )
 
-            # Step 2: Request-local catalog cache
             catalogs = {}
 
             visible = []
 
-            # Step 3: Iterate over trusted routes
             for name, route in ROUTES.items():
 
+                # 1. Check user authorization
                 if name not in permitted:
                     continue
 
-                # Step 4: Discover each server once
+                # 2. Skip quarantined tools
+                if name in integrity_guard.quarantined:
+                    continue
+
+                # 3. Retrieve upstream catalog
                 if route.script not in catalogs:
 
-                    session = sessions.get(route.script)
+                    session = sessions.get(
+                        route.script
+                    )
 
                     catalogs[route.script] = (
                         await catalog_for(session)
                     )
 
-                # Step 5: Find original tool
-                tool = catalogs[route.script].get(
-                    route.tool
+                # 4. Verify live tool integrity
+                verified = integrity_guard.verified_tool(
+                    name,
+                    catalogs[route.script]
                 )
 
-                if tool is None:
+                if verified is None:
                     continue
 
-                # Step 6: Expose namespaced tool
-                public_tool = tool.model_copy(
-                    update={
-                        "name": name
-                    }
-                )
-
-                visible.append(public_tool)
+                # 5. Expose approved definition
+                visible.append(verified)
 
             logging.info(
-                "Visible tools: %s",
+                "Verified and authorized tools: %s",
                 [tool.name for tool in visible]
             )
 
@@ -180,6 +183,9 @@ async def main():
 
             if route is None:
                 return reject("TOOL_NOT_ALLOWED")
+            
+            if name in integrity_guard.quarantined:
+                return reject("TOOL_QUARANTINED")
 
             # 2. Validate arguments
             if not isinstance(arguments, dict):
@@ -249,6 +255,18 @@ async def main():
 
                 if route.tool not in catalog:
                     return reject("TOOL_UNAVAILABLE")
+
+                verified = integrity_guard.verified_tool(
+                    name,
+                    catalog
+                )
+
+                if verified is None:
+                    logging.warning(
+                        "Execution blocked by integrity guard: %s",
+                        name
+                    )
+                    return reject("TOOL_INTEGRITY_FAILED")
 
                 # 7. Transactional authorization
                 allowed, reason = await asyncio.to_thread(
