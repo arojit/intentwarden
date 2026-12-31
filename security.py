@@ -205,3 +205,36 @@ def authorize_and_reserve(
 
     except sqlite3.Error:
         return False, "GRANT_STORE_UNAVAILABLE"
+
+def visible_tool_names(
+    user: UserContext,
+    grant_id: str,
+    candidates: set[str]
+) -> set[str]:
+
+    try:
+
+        grant = get_grant(grant_id)
+
+    except sqlite3.Error:
+
+        return set()
+
+    if grant is None:
+        return set()
+
+    visible = set()
+
+    for tool_name in candidates:
+
+        allowed, reason = _validate_grant(
+            user=user,
+            grant=grant,
+            action=tool_name,
+            requested_tenant=user.tenant
+        )
+
+        if allowed:
+            visible.add(tool_name)
+
+    return visible

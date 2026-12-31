@@ -23,7 +23,8 @@ from mcp.types import (
 
 from security import (
     CURRENT_USER,
-    authorize_and_reserve
+    authorize_and_reserve,
+    visible_tool_names,
 )
 
 
@@ -77,8 +78,7 @@ async def main():
 
             await client.initialize()
 
-            @gateway.list_tools()
-            async def list_tools() -> list[Tool]:
+            async def reviewed_catalog() -> list[Tool]:
 
                 page = await client.list_tools()
 
@@ -87,26 +87,72 @@ async def main():
                     for tool in page.tools
                 ]
 
-                # Reject incomplete or ambiguous catalogs
-                if (
-                    page.nextCursor is not None
-                    or len(names) != len(set(names))
-                ):
+                # Reject incomplete catalogs
+                if page.nextCursor is not None:
                     return []
 
-                visible = [
+                # Reject duplicate tool names
+                if len(names) != len(set(names)):
+                    return []
+
+                reviewed = [
                     tool
                     for tool in page.tools
                     if tool.name in REVIEWED_NAMES
                 ]
 
                 logging.info(
-                    "IntentWarden discovered %d, exposed %d",
+                    "Upstream tools=%d reviewed=%d",
                     len(names),
-                    len(visible)
+                    len(reviewed)
                 )
 
-                return visible
+                return reviewed
+            
+            @gateway.list_tools()
+            async def list_tools() -> list[Tool]:
+
+                try:
+
+                    # 1. Discover reviewed tools
+                    catalog = await reviewed_catalog()
+
+                    # 2. Extract tool names
+                    candidates = {
+                        tool.name
+                        for tool in catalog
+                    }
+
+                    # 3. Evaluate permissions without consumption
+                    permitted_names = await asyncio.to_thread(
+                        visible_tool_names,
+                        CURRENT_USER,
+                        grant_id,
+                        candidates
+                    )
+
+                    # 4. Filter tool definitions
+                    visible_tools = [
+                        tool
+                        for tool in catalog
+                        if tool.name in permitted_names
+                    ]
+
+                    # 5. Record discovery decision
+                    logging.info(
+                        "user=%s role=%s visible_tools=%s",
+                        CURRENT_USER.user_id,
+                        CURRENT_USER.role,
+                        sorted(permitted_names)
+                    )
+
+                    return visible_tools
+
+                except Exception:
+
+                    logging.error("Tool discovery failed")
+
+                    return []
             
             @gateway.call_tool(validate_input=False)
             async def forward_call(name, arguments):
@@ -135,7 +181,7 @@ async def main():
                 # 3. Check upstream tool availability
                 try:
 
-                    available_tools = await list_tools()
+                    available_tools = await reviewed_catalog()
 
                     available_names = {
                         tool.name for tool in available_tools

@@ -62,6 +62,14 @@ async def main():
     # 2. Discover Tools
     tools = await client.get_tools()
 
+    if not tools:
+        print(
+            "No authorized tools available. "
+            "Check your grant or gateway status."
+        )
+
+        return
+
     for tool in tools:
         print(f"DISCOVERED TOOL: {tool.name}")
         print(f"Tool description: {tool.description}")
