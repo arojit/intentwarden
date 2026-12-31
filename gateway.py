@@ -20,6 +20,9 @@ from security import (
     visible_tool_names,
 )
 
+DISCOVERY_TIMEOUT = 3
+EXECUTION_TIMEOUT = 10
+
 
 logging.basicConfig(level=logging.INFO)
 
@@ -39,21 +42,42 @@ def reject(reason: str) -> CallToolResult:
     )
 
 async def catalog_for(session):
-    page = await session.list_tools()
-    tools = {
-        tool.name: tool
-        for tool in page.tools
-    }
 
-    # Reject incomplete catalogs
-    if page.nextCursor is not None:
+    if session is None:
         return {}
 
-    # Reject duplicate upstream names
-    if len(tools) != len(page.tools):
+    try:
+        async with asyncio.timeout(
+            DISCOVERY_TIMEOUT
+        ):
+
+            page = await session.list_tools()
+
+        tools = {
+            tool.name: tool
+            for tool in page.tools
+        }
+
+        if page.nextCursor is not None:
+            return {}
+
+        if len(tools) != len(page.tools):
+            return {}
+
+        return tools
+
+    except TimeoutError:
+        logging.warning(
+            "Upstream tool discovery timed out"
+        )
         return {}
 
-    return tools
+    except Exception:
+        logging.exception(
+            "Upstream tool discovery failed"
+        )
+        return {}
+
 
 async def main():
 
@@ -100,7 +124,7 @@ async def main():
                 # Step 4: Discover each server once
                 if route.script not in catalogs:
 
-                    session = sessions[route.script]
+                    session = sessions.get(route.script)
 
                     catalogs[route.script] = (
                         await catalog_for(session)
@@ -159,7 +183,13 @@ async def main():
             try:
 
                 # 3. Resolve upstream connection
-                client = sessions[route.script]
+                client = sessions.get(route.script)
+                if client is None:
+                    logging.warning(
+                        "Upstream server unavailable: %s",
+                        route.script
+                    )
+                    return reject("SERVER_UNAVAILABLE")
 
                 # 4. Check upstream availability
                 catalog = await catalog_for(client)
@@ -190,12 +220,29 @@ async def main():
                     return reject("ACCESS_DENIED")
 
                 # 6. Execute original upstream tool
-                result = await client.call_tool(
-                    route.tool,
-                    {
-                        "tenant": CURRENT_USER.tenant
-                    }
-                )
+                try:
+                    async with asyncio.timeout(
+                        EXECUTION_TIMEOUT
+                    ):
+                        result = await client.call_tool(
+                            route.tool,
+                            {
+                                "tenant": CURRENT_USER.tenant
+                            }
+                        )
+
+                except TimeoutError:
+                    logging.warning(
+                        "Tool execution timeout: %s",
+                        name
+                    )
+
+                    if name == "finance__share_report":
+                        return reject(
+                            "EXECUTION_OUTCOME_UNKNOWN"
+                        )
+
+                    return reject("UPSTREAM_TIMEOUT")
 
             except Exception:
 

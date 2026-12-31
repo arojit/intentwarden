@@ -30,7 +30,10 @@ async def main():
 
         for public_name, route in ROUTES.items():
 
-            session = sessions[route.script]
+            session = sessions.get(route.script)
+            if session is None:
+                print(route.script, "UNAVAILABLE")
+                continue
 
             print(
                 public_name,
@@ -39,29 +42,27 @@ async def main():
                 "->",
                 id(session)
             )
+        
+        finance_read = sessions[
+            ROUTES["finance__read_report"].script
+        ]
+
+        finance_share = sessions[
+            ROUTES["finance__share_report"].script
+        ]
+
+        audit_read = sessions[
+            ROUTES["audit__read_report"].script
+        ]
+
+
+        assert finance_read is finance_share
+
+        assert finance_read is not audit_read
+
+        assert len(sessions) == 2
 
     print("\nAll connections closed")
-
-    finance_read = sessions[
-        ROUTES["finance__read_report"].script
-    ]
-
-    finance_share = sessions[
-        ROUTES["finance__share_report"].script
-    ]
-
-    audit_read = sessions[
-        ROUTES["audit__read_report"].script
-    ]
-
-
-    assert finance_read is finance_share
-
-    assert finance_read is not audit_read
-
-    assert len(sessions) == 2
-
-
     print("Connection reuse test passed")
 
 
