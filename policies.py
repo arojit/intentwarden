@@ -1,10 +1,24 @@
+FINANCE_READ = "finance__read_report"
+
+FINANCE_SHARE = "finance__share_report"
+
+AUDIT_READ = "audit__read_report"
+
+
+READ_ACTIONS = {
+    FINANCE_READ,
+    AUDIT_READ
+}
+
+
 PERMISSIONS = {
     "analyst": {
-        "read_report"
+        FINANCE_READ
     },
     "manager": {
-        "read_report",
-        "share_report"
+        FINANCE_READ,
+        FINANCE_SHARE,
+        AUDIT_READ
     }
 }
 
@@ -12,18 +26,24 @@ PERMISSIONS = {
 TASK_CONFIG = {
     "summary": {
         "allowed_tools": {
-            "read_report"
+            FINANCE_READ
         },
         "shares_left": 0,
         "ttl": 300
     },
-
     "share_with_audit": {
         "allowed_tools": {
-            "read_report",
-            "share_report"
+            FINANCE_READ,
+            FINANCE_SHARE
         },
         "shares_left": 1,
+        "ttl": 300
+    },
+    "audit_summary": {
+        "allowed_tools": {
+            AUDIT_READ
+        },
+        "shares_left": 0,
         "ttl": 300
     }
 }

@@ -6,7 +6,12 @@ from contextlib import closing
 from dataclasses import dataclass
 
 from grants import DB_PATH, get_grant
-from policies import PERMISSIONS, TASK_CONFIG
+from policies import (
+    PERMISSIONS,
+    TASK_CONFIG,
+    READ_ACTIONS,
+    FINANCE_SHARE,
+)
 
 
 @dataclass(frozen=True)
@@ -21,16 +26,6 @@ CURRENT_USER = UserContext(
     tenant="acorn",
     role="manager"
 )
-
-# PERMISSIONS = {
-#     "analyst": {
-#         "read_report"
-#     },
-#     "manager": {
-#         "read_report",
-#         "share_report"
-#     },
-# }
 
 TASK_PERMISSIONS = {
     "summary": {
@@ -108,7 +103,7 @@ def _validate_grant(
     if action not in task_config["allowed_tools"]:
         return False, "TASK_DENIED"
 
-    if action == "share_report":
+    if action == FINANCE_SHARE:
         if grant["shares_left"] <= 0:
             return False, "BUDGET_EXHAUSTED"
 
@@ -173,11 +168,11 @@ def authorize_and_reserve(
                 return False, reason
 
             # 4. Read operations consume no share budget
-            if action == "read_report":
+            if action in READ_ACTIONS:
                 return True, "AUTHORIZED"
 
             # 5. Deny unsupported operations
-            if action != "share_report":
+            if action != FINANCE_SHARE:
                 return False, "UNSUPPORTED_ACTION"
 
             # 6. Atomically consume permission

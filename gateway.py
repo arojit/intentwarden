@@ -1,16 +1,6 @@
 import asyncio
 import logging
-import sys
 import os
-
-from pathlib import Path
-
-from mcp import (
-    ClientSession,
-    StdioServerParameters
-)
-
-from mcp.client.stdio import stdio_client
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -20,6 +10,9 @@ from mcp.types import (
     CallToolResult,
     TextContent
 )
+
+from connections import open_sessions
+from routes import ROUTES
 
 from security import (
     CURRENT_USER,
@@ -31,12 +24,6 @@ from security import (
 logging.basicConfig(level=logging.INFO)
 
 gateway = Server("intentwarden")
-
-
-REVIEWED_NAMES = {
-    "read_report",
-    "share_report"
-}
 
 
 def reject(reason: str) -> CallToolResult:
@@ -51,6 +38,22 @@ def reject(reason: str) -> CallToolResult:
         ]
     )
 
+async def catalog_for(session):
+    page = await session.list_tools()
+    tools = {
+        tool.name: tool
+        for tool in page.tools
+    }
+
+    # Reject incomplete catalogs
+    if page.nextCursor is not None:
+        return {}
+
+    # Reject duplicate upstream names
+    if len(tools) != len(page.tools):
+        return {}
+
+    return tools
 
 async def main():
 
@@ -59,208 +62,173 @@ async def main():
     if not grant_id:
         raise RuntimeError("Missing grant ID")
 
+    # Validate routing configuration
+    for name, route in ROUTES.items():
+        if name != route.action:
+            raise ValueError(
+                f"Invalid policy mapping for {name}"
+            )
+    
+    async with open_sessions() as sessions:
+        logging.info(
+            "Connected to %d upstream servers",
+            len(sessions)
+        )
 
-    params = StdioServerParameters(
-        command=sys.executable,
-        args=[
-            str(
-                Path(__file__).resolve().with_name(
-                    "server.py"
+        @gateway.list_tools()
+        async def list_tools() -> list[Tool]:
+
+            # Step 1: Evaluate permitted actions
+            permitted = await asyncio.to_thread(
+                visible_tool_names,
+                CURRENT_USER,
+                grant_id,
+                set(ROUTES)
+            )
+
+            # Step 2: Request-local catalog cache
+            catalogs = {}
+
+            visible = []
+
+            # Step 3: Iterate over trusted routes
+            for name, route in ROUTES.items():
+
+                if name not in permitted:
+                    continue
+
+                # Step 4: Discover each server once
+                if route.script not in catalogs:
+
+                    session = sessions[route.script]
+
+                    catalogs[route.script] = (
+                        await catalog_for(session)
+                    )
+
+                # Step 5: Find original tool
+                tool = catalogs[route.script].get(
+                    route.tool
                 )
-            ),
-        ],
-        env={}
-    )
 
-    async with stdio_client(params) as upstream:
+                if tool is None:
+                    continue
 
-        async with ClientSession(*upstream) as client:
+                # Step 6: Expose namespaced tool
+                public_tool = tool.model_copy(
+                    update={
+                        "name": name
+                    }
+                )
 
-            await client.initialize()
+                visible.append(public_tool)
 
-            async def reviewed_catalog() -> list[Tool]:
+            logging.info(
+                "Visible tools: %s",
+                [tool.name for tool in visible]
+            )
 
-                page = await client.list_tools()
+            return visible
+        
+        @gateway.call_tool(validate_input=False)
+        async def forward_call(name, arguments):
 
-                names = [
-                    tool.name
-                    for tool in page.tools
-                ]
+            # 1. Resolve trusted route
+            route = ROUTES.get(name)
 
-                # Reject incomplete catalogs
-                if page.nextCursor is not None:
-                    return []
+            if route is None:
+                return reject("TOOL_NOT_ALLOWED")
 
-                # Reject duplicate tool names
-                if len(names) != len(set(names)):
-                    return []
+            # 2. Validate argument structure
+            if not isinstance(arguments, dict):
+                return reject("INVALID_ARGUMENTS")
 
-                reviewed = [
-                    tool
-                    for tool in page.tools
-                    if tool.name in REVIEWED_NAMES
-                ]
+            if set(arguments) != {"tenant"}:
+                return reject("INVALID_ARGUMENTS")
+
+            tenant = arguments["tenant"]
+
+            if not isinstance(tenant, str):
+                return reject("INVALID_ARGUMENTS")
+
+            tenant = tenant.strip()
+
+            if not 1 <= len(tenant) <= 64:
+                return reject("INVALID_ARGUMENTS")
+
+            try:
+
+                # 3. Resolve upstream connection
+                client = sessions[route.script]
+
+                # 4. Check upstream availability
+                catalog = await catalog_for(client)
+
+                if route.tool not in catalog:
+                    return reject("TOOL_UNAVAILABLE")
+
+                # 5. Authorize namespaced action
+                allowed, reason = await asyncio.to_thread(
+                    authorize_and_reserve,
+                    CURRENT_USER,
+                    grant_id,
+                    route.action,
+                    tenant
+                )
 
                 logging.info(
-                    "Upstream tools=%d reviewed=%d",
-                    len(names),
-                    len(reviewed)
-                )
-
-                return reviewed
-            
-            @gateway.list_tools()
-            async def list_tools() -> list[Tool]:
-
-                try:
-
-                    # 1. Discover reviewed tools
-                    catalog = await reviewed_catalog()
-
-                    # 2. Extract tool names
-                    candidates = {
-                        tool.name
-                        for tool in catalog
-                    }
-
-                    # 3. Evaluate permissions without consumption
-                    permitted_names = await asyncio.to_thread(
-                        visible_tool_names,
-                        CURRENT_USER,
-                        grant_id,
-                        candidates
-                    )
-
-                    # 4. Filter tool definitions
-                    visible_tools = [
-                        tool
-                        for tool in catalog
-                        if tool.name in permitted_names
-                    ]
-
-                    # 5. Record discovery decision
-                    logging.info(
-                        "user=%s role=%s visible_tools=%s",
-                        CURRENT_USER.user_id,
-                        CURRENT_USER.role,
-                        sorted(permitted_names)
-                    )
-
-                    return visible_tools
-
-                except Exception:
-
-                    logging.error("Tool discovery failed")
-
-                    return []
-            
-            @gateway.call_tool(validate_input=False)
-            async def forward_call(name, arguments):
-
-                # 1. Tool allowlisting
-                if name not in REVIEWED_NAMES:
-                    return reject("TOOL_NOT_ALLOWED")
-
-                # 2. Argument validation
-                if not isinstance(arguments, dict):
-                    return reject("INVALID_ARGUMENTS")
-
-                if set(arguments) != {"tenant"}:
-                    return reject("INVALID_ARGUMENTS")
-
-                tenant = arguments["tenant"]
-
-                if not isinstance(tenant, str):
-                    return reject("INVALID_ARGUMENTS")
-
-                tenant = tenant.strip()
-
-                if not 1 <= len(tenant) <= 64:
-                    return reject("INVALID_ARGUMENTS")
-
-                # 3. Check upstream tool availability
-                try:
-
-                    available_tools = await reviewed_catalog()
-
-                    available_names = {
-                        tool.name for tool in available_tools
-                    }
-
-                    if name not in available_names:
-                        return reject("TOOL_UNAVAILABLE")
-
-                except Exception:
-
-                    logging.error("Tool discovery failed")
-
-                    return reject("UPSTREAM_ERROR")
-
-                # 4. Centralized authorization
-                try:
-
-                    allowed, reason = await asyncio.to_thread(
-                        authorize_and_reserve,
-                        CURRENT_USER,
-                        grant_id,
-                        name,
-                        tenant
-                    )
-
-                except Exception:
-
-                    logging.error("Authorization engine failure")
-
-                    return reject("ACCESS_DENIED")
-
-                # 5. Security decision logging
-                logging.info(
-                    "user=%s tool=%s allowed=%s reason=%s",
+                    "user=%s tool=%s server=%s "
+                    "allowed=%s reason=%s",
                     CURRENT_USER.user_id,
                     name,
+                    route.script,
                     allowed,
                     reason
                 )
 
-                # 6. Block unauthorized requests
                 if not allowed:
                     return reject("ACCESS_DENIED")
 
-                # 7. Forward authorized request
-                try:
-
-                    result = await client.call_tool(
-                        name,
-                        {
-                            "tenant": CURRENT_USER.tenant
-                        }
-                    )
-
-                except Exception:
-
-                    logging.error("Upstream MCP request failed")
-
-                    return reject("UPSTREAM_ERROR")
-
-                # 8. Validate response format
-                if (
-                    result.isError
-                    or len(result.content) != 1
-                    or not isinstance(result.content[0], TextContent)
-                ):
-                    return reject("UPSTREAM_ERROR")
-
-                if result.content[0].text == "ACCESS_DENIED":
-                    return reject("ACCESS_DENIED")
-
-                return result
-            
-            async with stdio_server() as downstream:
-
-                await gateway.run(
-                    *downstream,
-                    gateway.create_initialization_options()
+                # 6. Execute original upstream tool
+                result = await client.call_tool(
+                    route.tool,
+                    {
+                        "tenant": CURRENT_USER.tenant
+                    }
                 )
+
+            except Exception:
+
+                logging.error(
+                    "Gateway operation failed for %s",
+                    name
+                )
+
+                return reject("GATEWAY_ERROR")
+
+            # 7. Validate response
+            if (
+                result.isError
+                or len(result.content) != 1
+                or not isinstance(
+                    result.content[0],
+                    TextContent
+                )
+            ):
+                return reject("UPSTREAM_ERROR")
+
+            if result.content[0].text == "ACCESS_DENIED":
+                return reject("ACCESS_DENIED")
+
+            return result
+        
+
+        async with stdio_server() as downstream:
+
+            await gateway.run(
+                *downstream,
+                gateway.create_initialization_options()
+            )
 
 
 if __name__ == "__main__":
