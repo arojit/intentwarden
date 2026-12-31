@@ -1,5 +1,6 @@
 import logging
 import asyncio
+import os
 
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from mcp.server.fastmcp import FastMCP
 
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.WARNING)
 
 logger = logging.getLogger("audit-server")
 
@@ -36,6 +38,10 @@ FAILURE_FLAG = Path(__file__).with_name(
     "simulate_failure.flag"
 )
 
+CRASH_FLAG = Path(__file__).with_name(
+    "simulate_crash.flag"
+)
+
 
 @mcp.tool()
 async def read_report(tenant: str) -> str:
@@ -54,6 +60,15 @@ async def read_report(tenant: str) -> str:
         )
 
         await asyncio.sleep(10)
+    
+    if CRASH_FLAG.exists():
+        logger.warning(
+            "Simulating audit server crash"
+        )
+
+        CRASH_FLAG.unlink()
+
+        os._exit(1)
 
     return AUDIT_REPORTS.get(
         tenant.lower(),

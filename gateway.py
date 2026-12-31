@@ -33,6 +33,7 @@ EXECUTION_TIMEOUT = 5
 
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.WARNING)
 
 gateway = Server("intentwarden")
 

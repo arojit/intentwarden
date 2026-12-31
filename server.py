@@ -4,6 +4,7 @@ from mcp.server.fastmcp import FastMCP
 
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.WARNING)
 logger = logging.getLogger("mcp-financial-server")
 
 mcp = FastMCP("Financial Document Server")
