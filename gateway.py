@@ -21,6 +21,11 @@ from mcp.types import (
     TextContent
 )
 
+from security import (
+    CURRENT_USER,
+    authorize_and_reserve
+)
+
 
 logging.basicConfig(level=logging.INFO)
 
@@ -63,9 +68,7 @@ async def main():
                 )
             ),
         ],
-        env={
-            "IW_GRANT_ID": grant_id,
-        }
+        env={}
     )
 
     async with stdio_client(params) as upstream:
@@ -108,24 +111,17 @@ async def main():
             @gateway.call_tool(validate_input=False)
             async def forward_call(name, arguments):
 
-                logging.info(
-                    "IntentWarden intercepted tool=%s",
-                    name if name in REVIEWED_NAMES else "unknown"
-                )
-
-                # 1. Validate tool name
+                # 1. Tool allowlisting
                 if name not in REVIEWED_NAMES:
                     return reject("TOOL_NOT_ALLOWED")
 
-                # 2. Validate argument structure
+                # 2. Argument validation
                 if not isinstance(arguments, dict):
                     return reject("INVALID_ARGUMENTS")
 
-                # 3. Reject missing or additional arguments
                 if set(arguments) != {"tenant"}:
                     return reject("INVALID_ARGUMENTS")
 
-                # 4. Validate tenant
                 tenant = arguments["tenant"]
 
                 if not isinstance(tenant, str):
@@ -136,9 +132,9 @@ async def main():
                 if not 1 <= len(tenant) <= 64:
                     return reject("INVALID_ARGUMENTS")
 
+                # 3. Check upstream tool availability
                 try:
 
-                    # 5. Verify tool availability
                     available_tools = await list_tools()
 
                     available_names = {
@@ -148,10 +144,50 @@ async def main():
                     if name not in available_names:
                         return reject("TOOL_UNAVAILABLE")
 
-                    # 6. Forward request
+                except Exception:
+
+                    logging.error("Tool discovery failed")
+
+                    return reject("UPSTREAM_ERROR")
+
+                # 4. Centralized authorization
+                try:
+
+                    allowed, reason = await asyncio.to_thread(
+                        authorize_and_reserve,
+                        CURRENT_USER,
+                        grant_id,
+                        name,
+                        tenant
+                    )
+
+                except Exception:
+
+                    logging.error("Authorization engine failure")
+
+                    return reject("ACCESS_DENIED")
+
+                # 5. Security decision logging
+                logging.info(
+                    "user=%s tool=%s allowed=%s reason=%s",
+                    CURRENT_USER.user_id,
+                    name,
+                    allowed,
+                    reason
+                )
+
+                # 6. Block unauthorized requests
+                if not allowed:
+                    return reject("ACCESS_DENIED")
+
+                # 7. Forward authorized request
+                try:
+
                     result = await client.call_tool(
                         name,
-                        {"tenant": tenant}
+                        {
+                            "tenant": CURRENT_USER.tenant
+                        }
                     )
 
                 except Exception:
@@ -160,7 +196,7 @@ async def main():
 
                     return reject("UPSTREAM_ERROR")
 
-                # 7. Validate expected response format
+                # 8. Validate response format
                 if (
                     result.isError
                     or len(result.content) != 1
@@ -168,11 +204,9 @@ async def main():
                 ):
                     return reject("UPSTREAM_ERROR")
 
-                # 8. Handle upstream authorization denial
                 if result.content[0].text == "ACCESS_DENIED":
                     return reject("ACCESS_DENIED")
 
-                # 9. Return complete MCP response
                 return result
             
             async with stdio_server() as downstream:
