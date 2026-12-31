@@ -16,12 +16,20 @@ from routes import ROUTES
 
 from security import (
     CURRENT_USER,
+    validate_grant,
     authorize_and_reserve,
     visible_tool_names,
 )
+from circuit_breaker import CircuitBreaker
+from policies import FINANCE_SHARE
+
 
 DISCOVERY_TIMEOUT = 3
 EXECUTION_TIMEOUT = 10
+FAILURE_THRESHOLD = 3
+COOLDOWN_SECONDS = 15
+DISCOVERY_TIMEOUT = 3
+EXECUTION_TIMEOUT = 5
 
 
 logging.basicConfig(level=logging.INFO)
@@ -99,6 +107,15 @@ async def main():
             len(sessions)
         )
 
+        # Initialize circuit breakers for each route
+        breakers = {
+            name: CircuitBreaker(
+                threshold=FAILURE_THRESHOLD,
+                cooldown=COOLDOWN_SECONDS
+            )
+            for name in ROUTES
+        }
+
         @gateway.list_tools()
         async def list_tools() -> list[Tool]:
 
@@ -163,7 +180,7 @@ async def main():
             if route is None:
                 return reject("TOOL_NOT_ALLOWED")
 
-            # 2. Validate argument structure
+            # 2. Validate arguments
             if not isinstance(arguments, dict):
                 return reject("INVALID_ARGUMENTS")
 
@@ -180,50 +197,84 @@ async def main():
             if not 1 <= len(tenant) <= 64:
                 return reject("INVALID_ARGUMENTS")
 
+            # 3. Prepare trusted authorization context
+            auth_args = (
+                CURRENT_USER,
+                grant_id,
+                route.action,
+                tenant
+            )
+
+            # 4. Read-only authorization
+            allowed, reason = await asyncio.to_thread(
+                validate_grant,
+                *auth_args
+            )
+
+            if not allowed:
+
+                logging.warning(
+                    "Authorization denied: %s",
+                    reason
+                )
+
+                return reject("ACCESS_DENIED")
+
+            # 5. Check circuit breaker
+            breaker = breakers[name]
+
+            ticket = breaker.acquire()
+
+            if ticket is None:
+
+                logging.warning(
+                    "CIRCUIT_OPEN tool=%s",
+                    name
+                )
+
+                return reject("CIRCUIT_OPEN")
+
+            outcome = None
+
             try:
 
-                # 3. Resolve upstream connection
+                # 6. Check upstream availability
                 client = sessions.get(route.script)
+
                 if client is None:
-                    logging.warning(
-                        "Upstream server unavailable: %s",
-                        route.script
-                    )
                     return reject("SERVER_UNAVAILABLE")
 
-                # 4. Check upstream availability
                 catalog = await catalog_for(client)
 
                 if route.tool not in catalog:
                     return reject("TOOL_UNAVAILABLE")
 
-                # 5. Authorize namespaced action
+                # 7. Transactional authorization
                 allowed, reason = await asyncio.to_thread(
                     authorize_and_reserve,
-                    CURRENT_USER,
-                    grant_id,
-                    route.action,
-                    tenant
-                )
-
-                logging.info(
-                    "user=%s tool=%s server=%s "
-                    "allowed=%s reason=%s",
-                    CURRENT_USER.user_id,
-                    name,
-                    route.script,
-                    allowed,
-                    reason
+                    *auth_args
                 )
 
                 if not allowed:
                     return reject("ACCESS_DENIED")
 
-                # 6. Execute original upstream tool
+                # 8. Prepare execution failure response
+                failure = (
+                    "EXECUTION_OUTCOME_UNKNOWN"
+                    if name == FINANCE_SHARE
+                    else "UPSTREAM_ERROR"
+                )
+
+                # Assume failure until success is confirmed
+                outcome = False
+
+                # 9. Execute upstream tool
                 try:
+
                     async with asyncio.timeout(
                         EXECUTION_TIMEOUT
                     ):
+
                         result = await client.call_tool(
                             route.tool,
                             {
@@ -232,42 +283,66 @@ async def main():
                         )
 
                 except TimeoutError:
+
                     logging.warning(
-                        "Tool execution timeout: %s",
+                        "Execution timeout: %s",
                         name
                     )
 
-                    if name == "finance__share_report":
-                        return reject(
-                            "EXECUTION_OUTCOME_UNKNOWN"
-                        )
+                    if name == FINANCE_SHARE:
+                        return reject(failure)
 
                     return reject("UPSTREAM_TIMEOUT")
 
-            except Exception:
+                except Exception:
 
-                logging.error(
-                    "Gateway operation failed for %s",
-                    name
+                    logging.error(
+                        "Upstream execution failed: %s",
+                        name
+                    )
+
+                    return reject(failure)
+
+                # 10. Handle tool-level errors
+                if result.isError:
+
+                    outcome = None
+
+                    return reject(failure)
+
+                # 11. Validate response format
+                if (
+                    len(result.content) != 1
+                    or not isinstance(
+                        result.content[0],
+                        TextContent
+                    )
+                ):
+                    return reject(failure)
+
+                # 12. Handle business rejection
+                if result.content[0].text == "ACCESS_DENIED":
+
+                    outcome = None
+
+                    return reject("ACCESS_DENIED")
+
+                # 13. Confirm successful execution
+                outcome = True
+
+                return result
+
+            finally:
+
+                # 14. Record circuit breaker outcome
+                breaker.finish(ticket, outcome)
+
+                logging.info(
+                    "CIRCUIT tool=%s state=%s failures=%d",
+                    name,
+                    breaker.state,
+                    breaker.failures
                 )
-
-                return reject("GATEWAY_ERROR")
-
-            # 7. Validate response
-            if (
-                result.isError
-                or len(result.content) != 1
-                or not isinstance(
-                    result.content[0],
-                    TextContent
-                )
-            ):
-                return reject("UPSTREAM_ERROR")
-
-            if result.content[0].text == "ACCESS_DENIED":
-                return reject("ACCESS_DENIED")
-
-            return result
         
 
         async with stdio_server() as downstream:

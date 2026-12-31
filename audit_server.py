@@ -1,4 +1,7 @@
 import logging
+import asyncio
+
+from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
@@ -29,17 +32,28 @@ AUDIT_REPORTS = {
     """
 }
 
+FAILURE_FLAG = Path(__file__).with_name(
+    "simulate_failure.flag"
+)
+
 
 @mcp.tool()
-def read_report(tenant: str) -> str:
+async def read_report(tenant: str) -> str:
     """
     Read the internal security audit
     and compliance report of a company.
     """
 
     logger.info(
-        "AUDIT_SERVER tool=read_report"
+        "AUDIT_SERVER read_report invoked"
     )
+
+    if FAILURE_FLAG.exists():
+        logger.warning(
+            "Simulating upstream latency"
+        )
+
+        await asyncio.sleep(10)
 
     return AUDIT_REPORTS.get(
         tenant.lower(),
