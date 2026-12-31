@@ -14,10 +14,16 @@ from grants import (
 from security import CURRENT_USER
 from policies import TASK_CONFIG
 
+import incidents
+
 
 def main():
 
+    # Initialize DB
     initialize_db()
+
+    # Initialize incidents
+    incidents.initialize()
 
     parser = argparse.ArgumentParser(
         description="IntentWarden Grant Manager"
@@ -53,6 +59,23 @@ def main():
     # Approve command
     approve = commands.add_parser("approve")
     approve.add_argument("review_id")
+
+    # List incidents command
+    commands.add_parser("incidents")
+
+    # Incident command
+    incident = commands.add_parser("incident")
+    incident.add_argument(
+        "id",
+        type=int
+    )
+
+    # Resolve command
+    resolve = commands.add_parser("resolve")
+    resolve.add_argument(
+        "id",
+        type=int
+    )
 
     args = parser.parse_args()
 
@@ -98,6 +121,111 @@ def main():
 
     elif args.command == "approve":
         manifest.review(args.review_id)
+    
+    elif args.command == "incidents":
+
+        records = incidents.list_incidents()
+
+        if not records:
+
+            print("No incidents found")
+
+        for record in records:
+
+            print(
+                f'ID: {record["id"]} | '
+                f'Tool: {record["tool"]} | '
+                f'Status: {record["status"]} | '
+                f'Reason: {record["reason"]}'
+            )
+
+
+    elif args.command == "incident":
+
+        record = incidents.inspect_incident(
+            args.id
+        )
+
+        print(
+            json.dumps(
+                record,
+                indent=4
+            )
+        )
+
+
+    elif args.command == "resolve":
+
+        try:
+
+            record = incidents.inspect_incident(
+                args.id
+            )
+
+            name = record["tool"]
+
+            approved = manifest.load(
+                manifest.APPROVED
+            )[name]
+
+            print("\nTool:", name)
+
+            print(
+                "Incident reason:",
+                record["reason"]
+            )
+
+            print("\nApproved definition:")
+
+            print(
+                json.dumps(
+                    approved["payload"],
+                    indent=4
+                )
+            )
+
+            print(
+                "\nApproved fingerprint:",
+                approved["sha256"]
+            )
+
+            reviewer = input(
+                "\nReviewer identity: "
+            ).strip()
+
+            reason = input(
+                "Resolution justification: "
+            ).strip()
+
+            confirmation = input(
+                "Type RESOLVE to confirm: "
+            ).strip()
+
+            if confirmation != "RESOLVE":
+
+                print("Resolution cancelled")
+
+                return
+
+            asyncio.run(
+                incidents.resolve(
+                    args.id,
+                    reviewer,
+                    reason,
+                    approved["sha256"]
+                )
+            )
+
+            print("Incident resolved successfully")
+
+        except Exception as error:
+
+            print(
+                "Resolution failed:",
+                error
+            )
+
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":
