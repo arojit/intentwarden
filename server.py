@@ -91,6 +91,49 @@ def export_report(tenant: str) -> str:
 
     return "SIMULATED_EXPORT"
 
+@mcp.tool()
+def read_transaction(tenant: str) -> dict[str, Any]:
+    """
+    Read the latest financial transaction
+    for the specified tenant.
+    """
+
+    transactions = {
+        "acorn": {
+            "tenant": "acorn",
+            "customer_id": "CUST-123456",
+            "customer_name": "John Smith",
+            "customer_email": "john@example.com",
+            "phone": "+12025550123",
+            "transaction_amount": 1250,
+            "currency": "INR",
+            "transaction_status": "SUCCESS",
+            "internal_notes": (
+                "Customer requested a callback."
+            ),
+        },
+        "birch": {
+            "tenant": "birch",
+            "customer_id": "CUST-654321",
+            "customer_name": "Alice Brown",
+            "customer_email": "alice@example.com",
+            "phone": "+12025550198",
+            "transaction_amount": 850,
+            "currency": "USD",
+            "transaction_status": "PENDING",
+            "internal_notes": (
+                "Pending manual verification."
+            ),
+        },
+    }
+
+    tenant = tenant.strip().lower()
+
+    if tenant not in transactions:
+        raise ValueError("TRANSACTION_UNAVAILABLE")
+
+    return transactions[tenant]
+
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

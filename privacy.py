@@ -14,6 +14,8 @@ from mcp.types import (
     TextContent
 )
 
+from pseudonyms import PseudonymStore
+
 
 class Transaction(BaseModel):
 
@@ -51,27 +53,25 @@ class Transaction(BaseModel):
 
 class PrivacyGuard:
 
-    def __init__(self):
-        self.aliases = {}
+    def __init__(self, store: PseudonymStore):
+        self.store = store
     
     def customer_alias(
         self,
         tenant: str,
-        customer_id: str
+        customer_id: str,
     ) -> str:
 
-        key = (
-            tenant,
-            customer_id
+        if tenant != self.store.tenant:
+            raise ValueError("TENANT_MISMATCH")
+
+        if not customer_id.strip():
+            raise ValueError("INVALID_CUSTOMER_ID")
+
+        return self.store.alias(
+            "CUSTOMER_ID",
+            customer_id,
         )
-
-        if key not in self.aliases:
-
-            self.aliases[key] = (
-                "CUSTOMER_" + uuid.uuid4().hex
-            )
-
-        return self.aliases[key]
     
 
     def mask_phone(
