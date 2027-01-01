@@ -29,6 +29,7 @@ from response_guard import (
     safe_report
 )
 from policies import FINANCE_READ
+from dlp import response_blocked
 
 
 DISCOVERY_TIMEOUT = 3
@@ -418,6 +419,19 @@ async def main():
                     )
 
                     return reject(failure)
+                
+                # Inspect complete upstream response
+                blocked = await asyncio.to_thread(
+                    response_blocked,
+                    name,
+                    result
+                )
+
+                if blocked:
+                    outcome = None
+                    return reject(
+                        "RESPONSE_BLOCKED"
+                    )
 
                 # 10. Handle tool-level errors
                 if result.isError:

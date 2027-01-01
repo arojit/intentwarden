@@ -35,7 +35,6 @@ REPORTS = {
         "tenant": "acorn",
         "revenue": 120,
         "previous_revenue": 100,
-        "database_password": "SYNTHETIC_SECRET",
         "customer_email": "customer@example.com",
         "internal_notes": "Confidential audit information"
     },
