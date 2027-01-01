@@ -7,6 +7,7 @@ from presidio_analyzer import (
 )
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
+from pseudonyms import PseudonymStore
 
 
 logger = logging.getLogger(
@@ -15,9 +16,12 @@ logger = logging.getLogger(
 
 class PIIEngine:
 
-    def __init__(self):
+    def __init__(
+        self,
+        store: PseudonymStore
+    ):
+        self.store = store
         self.analyzer = AnalyzerEngine()
-        self.anonymizer = AnonymizerEngine()
         self.entities = [
             "PERSON",
             "EMAIL_ADDRESS",
@@ -56,35 +60,60 @@ class PIIEngine:
             score_threshold=0.5
         )
 
-        if not results:
-            return text
-
-        operators = {
-            entity: OperatorConfig(
-                "replace",
-                {"new_value": f"[{entity}]"}
-            )
-            for entity in self.entities
-        }
-
-        operators["DEFAULT"] = OperatorConfig(
-            "replace",
-            {"new_value": "[REDACTED]"}
+        results = sorted(
+            results,
+            key=lambda item: item.start
         )
 
-        sanitized = self.anonymizer.anonymize(
-            text=text,
-            analyzer_results=results,
-            operators=operators
+        parts = []
+        previous_end = 0
+
+        for result in results:
+            start = result.start
+            end = result.end
+
+            # Reject invalid or overlapping spans
+            if not (
+                previous_end <= start < end <= len(text)
+            ):
+
+                raise ValueError(
+                    "AMBIGUOUS_PII_SPAN"
+                )
+
+            # Preserve non-sensitive text
+            parts.append(
+                text[previous_end:start]
+            )
+
+            entity_type = result.entity_type
+            original_value = text[start:end]
+
+            if entity_type in {
+                "PERSON",
+                "CUSTOMER_ID"
+            }:
+                alias = self.store.alias(
+                    entity_type,
+                    original_value
+                )
+
+                replacement = f"[{alias}]"
+
+            else:
+                replacement = f"[{entity_type}]"
+
+            parts.append(replacement)
+            previous_end = end
+
+        # Preserve remaining text
+        parts.append(
+            text[previous_end:]
         )
 
         logger.info(
-            "PII_REDACTED count=%d entities=%s",
-            len(results),
-            sorted({
-                result.entity_type
-                for result in results
-            })
+            "PII_SANITIZED count=%d",
+            len(results)
         )
 
-        return sanitized.text
+        return "".join(parts)
