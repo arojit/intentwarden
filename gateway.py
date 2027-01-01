@@ -19,6 +19,7 @@ from security import (
     validate_grant,
     authorize_and_reserve,
     visible_tool_names,
+    validate_release,
 )
 from circuit_breaker import CircuitBreaker
 from policies import FINANCE_SHARE
@@ -262,6 +263,19 @@ async def main():
 
             return visible
         
+        
+        async def authorize_release(auth_args, response):
+            allowed, reason = await asyncio.to_thread(
+                validate_release,
+                *auth_args,
+            )
+
+            if not allowed:
+                return reject(reason)
+
+            return response
+
+
         @gateway.call_tool(validate_input=False)
         async def forward_call(name, arguments):
 
@@ -462,7 +476,10 @@ async def main():
 
                     outcome = True
 
-                    return sanitized
+                    return await authorize_release(
+                        auth_args,
+                        sanitized,
+                    )
 
                 # 11. Validate response format
                 if (
@@ -484,7 +501,10 @@ async def main():
                 # 13. Confirm successful execution
                 outcome = True
 
-                return result
+                return await authorize_release(
+                    auth_args,
+                    result,
+                )
 
             finally:
 

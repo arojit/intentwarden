@@ -66,7 +66,9 @@ def _validate_grant(
     user: UserContext,
     grant,
     action: str,
-    requested_tenant: str
+    requested_tenant: str,
+    *,
+    check_budget: bool = True,
 ) -> tuple[bool, str]:
 
     if grant is None:
@@ -103,9 +105,12 @@ def _validate_grant(
     if action not in task_config["allowed_tools"]:
         return False, "TASK_DENIED"
 
-    if action == FINANCE_SHARE:
-        if grant["shares_left"] <= 0:
-            return False, "BUDGET_EXHAUSTED"
+    if (
+        check_budget
+        and action == FINANCE_SHARE
+        and grant["shares_left"] <= 0
+    ):
+        return False, "BUDGET_EXHAUSTED"
 
     return True, "AUTHORIZED"
 
@@ -233,3 +238,24 @@ def visible_tool_names(
             visible.add(tool_name)
 
     return visible
+
+
+def validate_release(
+    user: UserContext,
+    grant_id: str,
+    action: str,
+    requested_tenant: str,
+):
+    try:
+        grant = get_grant(grant_id)
+
+        return _validate_grant(
+            user,
+            grant,
+            action,
+            requested_tenant,
+            check_budget=False,
+        )
+
+    except sqlite3.Error:
+        return False, "AUTHORIZATION_UNAVAILABLE"
