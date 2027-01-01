@@ -24,6 +24,12 @@ from circuit_breaker import CircuitBreaker
 from policies import FINANCE_SHARE
 from integrity_guard import IntegrityGuard
 
+from response_guard import (
+    RevenueResponse,
+    safe_report
+)
+from policies import FINANCE_READ
+
 
 DISCOVERY_TIMEOUT = 3
 EXECUTION_TIMEOUT = 10
@@ -234,6 +240,16 @@ async def main():
 
                 if verified is None:
                     continue
+                
+                # Overwrite the outputSchema for FINANCE_READ tool
+                if name == FINANCE_READ:
+                    verified = verified.model_copy(
+                        update={
+                            "outputSchema": (
+                                RevenueResponse.model_json_schema()
+                            )
+                        }
+                    )
 
                 # 4. Expose approved definition
                 visible.append(verified)
@@ -409,6 +425,30 @@ async def main():
                     outcome = None
 
                     return reject(failure)
+                
+                # Apply response guard for FINANCE_READ
+                if name == FINANCE_READ:
+                    try:
+                        sanitized = safe_report(
+                            result,
+                            CURRENT_USER.tenant
+                        )
+
+                    except ValueError:
+                        logging.warning(
+                            "RESPONSE_POLICY_VIOLATION tool=%s",
+                            name
+                        )
+
+                        outcome = None
+
+                        return reject(
+                            "RESPONSE_BLOCKED"
+                        )
+
+                    outcome = True
+
+                    return sanitized
 
                 # 11. Validate response format
                 if (
